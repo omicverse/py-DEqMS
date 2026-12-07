@@ -3,7 +3,7 @@
 A **pure-Python port of [Bioconductor DEqMS](https://bioconductor.org/packages/release/bioc/html/DEqMS.html)** (Zhu et al., *MCP* 2020) — peptide-count-aware moderated t-tests for differential mass-spec proteomics.
 
 - Three-step pipeline mirroring R: `lmFit → eBayes → spectraCounteBayes → outputResult`
-- **No `rpy2`**, no R install — limma `lmFit`, Smyth 2004 `eBayes`, and the DEqMS count-prior reimplemented directly in NumPy / SciPy
+- **No `rpy2`**, no R install — limma `lmFit` / `contrasts.fit` / Smyth 2004 `eBayes` come from [`pylimma`](https://github.com/omicverse/py-limma) (`python-limma`, the limma port shared with omicverse); the DEqMS count-prior is implemented here in NumPy / SciPy
 - Bit-for-bit reproduction of limma `lmFit` (coefs / sigma) and `eBayes` (df.prior / s2.prior / t / p); DEqMS sca.t / sca.P.Value match R within numerical loess slack — see `tests/test_r_parity.py`
 - **4.8× faster** than R limma + DEqMS on the canonical 5000 × 12 benchmark (Pearson r = 1.0 on sca.t / sca.P; 100% top-500 DE gene agreement)
 - AnnData-friendly: accepts `np.ndarray` or `pd.DataFrame` (rows = proteins, columns = samples)
@@ -16,7 +16,7 @@ A **pure-Python port of [Bioconductor DEqMS](https://bioconductor.org/packages/r
 pip install pydeqms
 ```
 
-`pydeqms` depends on `scikit-misc` for the R-faithful loess; this is a pip-installable C/Cython package.
+`pydeqms` depends on `python-limma` (limma lmFit / eBayes) and on `scikit-misc` for the R-faithful loess; both are pip-installable.
 
 ## Quick-start (high-level pipeline)
 
@@ -81,8 +81,8 @@ The 5% slack on `sca.t` is due to small differences between R `stats::loess` and
 
 | Step | R (ms) | Python (ms) | Speedup |
 |---|---|---|---|
-| `lmFit` | 9 | (vectorised in NumPy)  | – |
-| `eBayes` | 14 | (vectorised in NumPy)  | – |
+| `lmFit` | 9 | via `pylimma.lm_fit`  | – |
+| `eBayes` | 14 | via `pylimma.ebayes`  | – |
 | `spectraCounteBayes` | 132 | (loess in `skmisc`) | – |
 | **Pipeline total** | **155** | **32.4** | **4.78×** |
 | Including `Rscript` startup | 2861 | 32.4 | 88× |

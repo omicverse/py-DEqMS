@@ -46,21 +46,27 @@ class LinearModelFit:
     sca_dfprior: Optional[float] = None
     fit_method: Optional[str] = None
     loess_model: Optional[object] = None
+    # pylimma ``MArrayLM`` backing this fit (per-protein covariances for
+    # contrasts / eBayes); ``None`` for fits assembled by hand
+    limma: Optional[object] = field(default=None, repr=False)
 
 
 def lm_fit(
     M: np.ndarray | pd.DataFrame,
     design: np.ndarray | pd.DataFrame,
 ) -> LinearModelFit:
-    r"""Fit y = X β + ε independently per protein.
+    r"""Fit y = X β + ε independently per protein (``limma::lmFit``).
+
+    Thin wrapper over :func:`pylimma.lm_fit`, the R-parity limma port used
+    across omicverse; the result is repackaged as a :class:`LinearModelFit`
+    so DEqMS's count-aware step can extend it.
 
     Parameters
     ----------
     M
         Log-intensity matrix, rows = proteins, columns = samples.
-        ``NaN`` entries are treated as missing and dropped on a per-row
-        basis (matching ``limma::lmFit`` which uses ``na.action='na.exclude'``
-        when fitting).
+        ``NaN`` entries are treated as missing: each protein is fitted on
+        its observed samples with its own residual df (limma's behaviour).
     design
         Design matrix, rows = samples, columns = coefficients (groups).
 
@@ -69,23 +75,15 @@ def lm_fit(
     LinearModelFit
         ``coefficients``, ``sigma``, ``df_residual``, ``stdev_unscaled``,
         ``Amean`` populated; DEqMS / eBayes fields left as ``None``.
-
-    Notes
-    -----
-    For a perfect ``limma::lmFit`` match (which uses a QR-pivoting
-    rank-revealing decomposition for the design), set ``design`` to a
-    full-rank matrix. We do the same QR up front and reuse it across
-    rows when no missing values per row exist (the no-NA fast path is
-    O(n_proteins × n_samples × n_coefs) — vectorised in NumPy).
     """
+    import pylimma
+
     if isinstance(M, pd.DataFrame):
         protein_names = list(M.index.astype(str))
-        sample_names = list(M.columns.astype(str))
         M_arr = M.to_numpy(dtype=float)
     else:
         M_arr = np.asarray(M, dtype=float)
         protein_names = [f"prot_{i}" for i in range(M_arr.shape[0])]
-        sample_names = [f"S{j}" for j in range(M_arr.shape[1])]
 
     if isinstance(design, pd.DataFrame):
         coef_names = list(design.columns.astype(str))
@@ -100,73 +98,49 @@ def lm_fit(
             "design rows must match M columns (samples)."
         )
 
-    n_proteins, n_samples = M_arr.shape
-    n_coefs = X.shape[1]
-
-    has_missing = np.isnan(M_arr).any(axis=1)
-
-    # ---- Pre-compute the no-missing path (vectorised). -------------- #
-    XtX = X.T @ X
-    XtX_inv = np.linalg.pinv(XtX)
-    Hat = X @ XtX_inv @ X.T  # n_samples × n_samples
-    coefs_all = (XtX_inv @ X.T @ M_arr.T).T  # (n_proteins, n_coefs)
-    fitted_all = (X @ coefs_all.T).T          # (n_proteins, n_samples)
-    residuals_all = M_arr - fitted_all
-    df_full = n_samples - np.linalg.matrix_rank(X)
-    sse_all = np.nansum(residuals_all ** 2, axis=1)
-    sigma_all = np.sqrt(sse_all / df_full) if df_full > 0 else np.full(n_proteins, np.nan)
-
-    # stdev.unscaled is sqrt of diagonal of (X'X)^-1 — same across proteins
-    # when no missing data is present.
-    stdev_unscaled_row = np.sqrt(np.maximum(np.diag(XtX_inv), 0.0))
-
-    coefficients = coefs_all
-    sigma = sigma_all
-    df_residual = np.full(n_proteins, float(df_full))
-    stdev_unscaled = np.broadcast_to(stdev_unscaled_row, (n_proteins, n_coefs)).copy()
-
-    # ---- Per-row recompute for proteins with NaN. ------------------- #
-    if has_missing.any():
-        for i in np.flatnonzero(has_missing):
-            y = M_arr[i]
-            keep = ~np.isnan(y)
-            X_i = X[keep]
-            y_i = y[keep]
-            n_i = y_i.size
-            if n_i == 0:
-                coefficients[i] = np.nan
-                sigma[i] = np.nan
-                df_residual[i] = 0.0
-                stdev_unscaled[i] = np.nan
-                continue
-            try:
-                XtX_i = X_i.T @ X_i
-                XtX_inv_i = np.linalg.pinv(XtX_i)
-                rank_i = np.linalg.matrix_rank(X_i)
-                beta_i = XtX_inv_i @ X_i.T @ y_i
-                resid_i = y_i - X_i @ beta_i
-                df_i = n_i - rank_i
-                sse_i = float(np.sum(resid_i ** 2))
-                sig_i = np.sqrt(sse_i / df_i) if df_i > 0 else np.nan
-                coefficients[i] = beta_i
-                sigma[i] = sig_i
-                df_residual[i] = float(df_i)
-                stdev_unscaled[i] = np.sqrt(np.maximum(np.diag(XtX_inv_i), 0.0))
-            except np.linalg.LinAlgError:
-                coefficients[i] = np.nan
-                sigma[i] = np.nan
-                df_residual[i] = 0.0
-                stdev_unscaled[i] = np.nan
-
-    Amean = np.nanmean(M_arr, axis=1)
-
+    lf = pylimma.lm_fit(M_arr, X)
     return LinearModelFit(
-        coefficients=coefficients,
-        stdev_unscaled=stdev_unscaled,
-        sigma=sigma,
-        df_residual=df_residual,
-        Amean=Amean,
+        coefficients=np.asarray(lf.coefficients, dtype=float),
+        stdev_unscaled=np.asarray(lf.stdev_unscaled, dtype=float),
+        sigma=np.asarray(lf.sigma, dtype=float),
+        df_residual=np.asarray(lf.df_residual, dtype=float),
+        Amean=np.asarray(lf.Amean, dtype=float),
         design=X,
         coef_names=coef_names,
         protein_names=protein_names,
+        limma=lf,
     )
+
+
+def as_marraylm(fit: LinearModelFit):
+    """The :class:`pylimma.MArrayLM` view of ``fit``.
+
+    Uses the pylimma object behind ``fit`` (keeps per-protein covariances
+    for proteins with missing values), refreshed with ``fit``'s current
+    arrays; a fit assembled by hand gets one built from its design.
+    """
+    import dataclasses
+    import pylimma
+
+    arrays = dict(
+        coefficients=np.asarray(fit.coefficients, dtype=float),
+        stdev_unscaled=np.asarray(fit.stdev_unscaled, dtype=float),
+        sigma=np.asarray(fit.sigma, dtype=float),
+        df_residual=np.asarray(fit.df_residual, dtype=float),
+        Amean=np.asarray(fit.Amean, dtype=float),
+    )
+    lf = fit.limma
+    if lf is not None and np.shape(lf.coefficients) == arrays["coefficients"].shape:
+        return dataclasses.replace(lf, **arrays)
+    X = np.asarray(fit.design, dtype=float)
+    cov = np.linalg.pinv(X.T @ X)
+    if cov.shape[0] != arrays["coefficients"].shape[1]:
+        # coefficients no longer correspond to the design columns (e.g. a
+        # hand-applied contrast): use the stdev_unscaled of the first row
+        su = arrays["stdev_unscaled"]
+        row = su[np.flatnonzero(np.isfinite(su).all(axis=1))[0]] if np.isfinite(su).all(axis=1).any() \
+            else np.ones(su.shape[1])
+        cov = np.diag(row ** 2)
+    return pylimma.MArrayLM(design=X, cov_coefficients=cov,
+                            coef_names=list(fit.coef_names),
+                            gene_names=list(fit.protein_names), **arrays)

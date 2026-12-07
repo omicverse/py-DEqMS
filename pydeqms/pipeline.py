@@ -42,7 +42,11 @@ def _resolve_contrast(
             raise KeyError(f"coef {contrast!r} not in design columns {fit.coef_names}")
         return fit, fit.coef_names.index(contrast)
 
-    # Vector contrast (or matrix). Compute ``coef · C`` and rotate ``stdev.unscaled``.
+    # Vector contrast (or matrix): ``limma::contrasts.fit`` via pylimma
+    # (per-protein covariances, so proteins with missing values are exact).
+    import pylimma
+    from .lmfit import as_marraylm
+
     C = np.asarray(contrast, dtype=float)
     if C.ndim == 1:
         C = C[:, None]  # (n_coefs, 1)
@@ -51,18 +55,11 @@ def _resolve_contrast(
             f"contrast has {C.shape[0]} entries but design has "
             f"{fit.coefficients.shape[1]} coefficients."
         )
-
-    new_coefs = fit.coefficients @ C  # (n_proteins, n_contrasts)
-    # stdev.unscaled rotates as sqrt(diag(C' (X'X)^{-1} C)).
-    XtX = fit.design.T @ fit.design
-    XtX_inv = np.linalg.pinv(XtX)
-    cov_C = C.T @ XtX_inv @ C
-    new_su_row = np.sqrt(np.maximum(np.diag(cov_C), 0.0))
-    new_su = np.broadcast_to(new_su_row, new_coefs.shape).copy()
-
-    fit.coefficients = new_coefs
-    fit.stdev_unscaled = new_su
+    cf = pylimma.contrasts_fit(as_marraylm(fit), C)
+    fit.coefficients = np.asarray(cf.coefficients, dtype=float)
+    fit.stdev_unscaled = np.asarray(cf.stdev_unscaled, dtype=float)
     fit.coef_names = [f"contrast_{i}" for i in range(C.shape[1])]
+    fit.limma = cf
     return fit, 0
 
 
