@@ -31,7 +31,7 @@ dependencies = [
     "scipy>=1.10",
     "pandas>=1.5",
     "scikit-misc>=0.3",
-    "python-limma>=0.1.1",   # pylimma: lmFit / contrasts.fit / eBayes
+    "python-limma>=0.1.2",   # pylimma: lmFit / contrasts.fit / eBayes
 ]
 
 [project.optional-dependencies]
