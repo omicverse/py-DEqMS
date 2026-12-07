@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "pydeqms"
-version = "0.1.1"
+version = "0.2.0"
 description = "Pure-Python port of Bioconductor DEqMS — peptide-count-aware moderated t-tests for differential mass-spec proteomics."
 readme = "README.md"
 requires-python = ">=3.9"
@@ -31,6 +31,7 @@ dependencies = [
     "scipy>=1.10",
     "pandas>=1.5",
     "scikit-misc>=0.3",
+    "python-limma>=0.1.1",   # pylimma: lmFit / contrasts.fit / eBayes
 ]
 
 [project.optional-dependencies]

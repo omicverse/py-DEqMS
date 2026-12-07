@@ -24,8 +24,26 @@ import numpy as np
 import pandas as pd
 from scipy import special, stats
 
-from .ebayes import _trigamma_inverse
 from .lmfit import LinearModelFit
+
+
+def _trigamma_inverse(x: float, *, max_iter: int = 50, atol: float = 1e-8) -> float:
+    """Newton solve of ``trigamma(y) = x`` (``limma::trigammaInverse``), for
+    DEqMS's count-conditional prior df (not part of limma's eBayes)."""
+    if x <= 0:
+        return float("inf")
+    if x > 1e7:
+        return 1.0 / np.sqrt(x)
+    if x < 1e-6:
+        return 1.0 / x
+    y = 0.5 + 1.0 / x
+    for _ in range(max_iter):
+        tg = special.polygamma(1, y)
+        d = tg * (1 - tg / x) / special.polygamma(2, y)
+        y += d
+        if abs(d / y) < atol:
+            break
+    return float(y)
 
 
 def spectra_count_ebayes(
